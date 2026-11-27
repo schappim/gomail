@@ -240,10 +240,28 @@ Use the full path to the binary (`command -v gomail`); desktop apps don't
 see your shell's `PATH`. Add `"--config", "/path/to/config.yaml"` after
 `"mcp"` to expose a config with only some accounts.
 
-Tools: `profiles`, `labels`, `list`, `search`, `read`, `thread`,
-`attachments`, `draft_list`, `draft_create`, `reply_draft`, `forward_draft`.
-Each takes an optional `profile`. Nothing the server exposes sends mail:
-replies and forwards are saved as drafts to review and send yourself.
+The server has a tool for every CLI command, and each tool takes an optional
+`profile`:
+
+| Area | Tools |
+|---|---|
+| Reading | `labels`, `list`, `search`, `read`, `thread`, `attachments`, `download` |
+| Organising | `label_create`, `modify`, `archive`, `trash` |
+| New mail | `preview`, `send` |
+| Drafts | `draft_list`, `draft_show`, `draft_create`, `draft_update`, `draft_send`, `draft_delete` |
+| Replies and forwards | `reply_preview`, `reply_draft`, `reply_send`, `forward_preview`, `forward_draft`, `forward_send` |
+| Signatures | `signature_list`, `signature_show`, `signature_set`, `signature_remove`, `signature_default` |
+| Accounts | `profiles`, `profile_test`, `profile_add`, `profile_remove`, `profile_default`, `config_path`, `config_init` |
+
+The sending tools (`send`, `draft_send`, `reply_send`, `forward_send`) send
+at once, like the CLI with `--yes`. Every tool is annotated with MCP's
+`readOnlyHint`, `destructiveHint` and `openWorldHint`, so the client can let
+reads through and ask you before anything is sent or deleted. Keep "always
+allow" off for the sending tools if you want to approve each email.
+`profile_add` can't take an app password; give it `password_env` or
+`password_cmd`, or run `gomail profile add` in a terminal. A test
+(`TestMCPCoversCLI`) fails when a CLI command or flag has no MCP equivalent,
+so new commands have to be added to the server too.
 
 ## Notes
 
