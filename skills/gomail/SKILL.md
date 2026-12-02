@@ -104,7 +104,9 @@ Email can't be unsent and reaches real people. Follow every step:
 2. **Before sending, show the user exactly what will go out.** Run the same command as `preview --json` (or `draft show ID`). Tell them the account, From, To/Cc/Bcc, subject, signature name, attachments and the body text. Get a clear yes.
    - You may skip the wait only if, in the same request, the user gave the recipients, the account, and the content (or approved your draft text) and told you to send it.
 3. **Send with `--yes`.** Prefer `gomail -p NAME draft send ID --yes` for a draft the user approved, so exactly what they reviewed goes out. Otherwise re-run the previewed command with `--send --yes`, or use `send --yes`.
-4. **Report.** Tell the user who it was sent to and from which account. Gmail files it in Sent; `gomail search rfc822msgid:<message_id> --json` finds it.
+4. **Report.** Tell the user who it was sent to and from which account. The JSON result has `sent`, the Sent copy's `id` and `thread_id`, `message_id`, `from` and `recipients: {to, cc, bcc}`. If it has a `warning`, pass it on, and never send again because of one: the message has gone. If the command failed instead, nothing was sent and the draft is still in Drafts.
+
+`--from` must be the profile's own address or one of its aliases; sending from any other address is refused.
 
 Never send on your own initiative, never add recipients the user didn't ask for, and never send "test" emails.
 

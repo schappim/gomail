@@ -13,7 +13,6 @@ import (
 
 	"gomail/internal/compose"
 	"gomail/internal/model"
-	"gomail/internal/smtpsend"
 )
 
 // composeFlags are the flags shared by send, preview, draft, reply and forward.
@@ -354,31 +353,34 @@ func (a *app) confirm(cf *composeFlags, question string, show func() error) erro
 	return nil
 }
 
-// deliver sends a built message over SMTP after confirmation.
+// deliver sends a built message after confirmation. The message is saved
+// to Drafts and that draft is sent, so new messages, replies and forwards
+// leave by the same path as `draft send`; a failed send leaves the draft.
 func (a *app) deliver(cf *composeFlags, pv *previewJSON, b *compose.Built, inline []model.Attachment) error {
 	if len(b.Recipients) == 0 {
 		return usageErrorf("no recipients: add --to")
+	}
+	out, err := a.prepareDraft(b.Raw)
+	if err != nil {
+		return err
 	}
 	show := func() error { return a.showPreview(cf, pv, b, inline, true) }
 	if err := a.confirm(cf, fmt.Sprintf("Send to %s?", strings.Join(b.Recipients, ", ")), show); err != nil {
 		return err
 	}
-	sc, err := a.smtpConfig()
+	c, err := a.imap()
 	if err != nil {
 		return err
 	}
-	p, _ := a.profile()
-	if err := smtpsend.Send(sc, p.Email, b.Recipients, b.Raw); err != nil {
+	draft, err := c.AppendDraft(b.Raw)
+	if err != nil {
+		return fmt.Errorf("not sent: %w", err)
+	}
+	res, err := a.sendDraft(draft, out)
+	if err != nil {
 		return err
 	}
-	if a.jsonOut {
-		return a.printJSON(map[string]any{
-			"sent": true, "profile": a.profileKey, "message_id": b.MessageID,
-			"recipients": b.Recipients, "subject": pv.Subject,
-		})
-	}
-	a.printf("Sent to %s (Message-ID <%s>). Gmail files it in Sent; find it with: gomail search rfc822msgid:%s\n", strings.Join(b.Recipients, ", "), b.MessageID, b.MessageID)
-	return nil
+	return a.printSent(res)
 }
 
 // saveDraft stores a built message as a Gmail draft.
@@ -419,7 +421,7 @@ func (a *app) runCompose(cf *composeFlags, base compose.Options, act composeActi
 	if act == actionSend && len(o.To)+len(o.Cc)+len(o.Bcc) == 0 {
 		return usageErrorf("no recipients: add --to")
 	}
-	o.IncludeBcc = act != actionSend
+	o.IncludeBcc = true // a sent message is saved as a draft first; Bcc is stripped on the way out
 	b, err := compose.Build(o)
 	if err != nil {
 		return err
@@ -460,8 +462,10 @@ func (a *app) sendCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "send",
 		Short: "Compose and send a new message",
-		Long: `Compose and send a new message through Gmail's SMTP server. Gmail files a
-copy in Sent automatically.
+		Long: `Compose and send a new message through Gmail's SMTP server. The message is
+saved to Drafts and that draft is sent, so if sending fails it is still in
+Drafts; once sent, the draft is removed and Gmail files a copy in Sent. The
+From address must be the profile's own or one of its aliases.
 
 You are shown a preview and asked to confirm. Without a terminal (scripts,
 agents) --yes is required.` + composeHelp,

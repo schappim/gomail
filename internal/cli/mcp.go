@@ -417,7 +417,7 @@ var (
 		{"cc", "--cc", pList, ""},
 		{"bcc", "--bcc", pList, ""},
 		{"reply_to", "--reply-to", pString, "Reply-To address(es)"},
-		{"from", "--from", pString, "From address (default: the profile's; must be a Gmail send-as alias)"},
+		{"from", "--from", pString, "From address (default: the profile's). Must be the profile's own address or one of its aliases (see profiles): sending from anything else is refused"},
 		{"subject", "--subject", pString, ""},
 		{"body", "--body", pString, "Plain-text body"},
 		{"body_file", "--body-file", pString, "Read the plain-text body from this file on this machine"},
@@ -619,7 +619,7 @@ var mcpTools = []mcpTool{
 		cmd: []string{"preview"}, params: join(mcpMessage, mcpPreviewOut),
 	},
 	{
-		name: "send", title: "Send message", desc: "Compose and send a new message." + sendWarning, effect: effectSend,
+		name: "send", title: "Send message", desc: "Compose and send a new message in one call: it is saved to Drafts and that draft is sent, as draft_send does. Returns the sent message's id, message_id and thread_id. If sending fails the message stays in Drafts and the error names the draft." + sendWarning, effect: effectSend,
 		cmd: []string{"send"}, fixed: []string{"--yes"}, params: mcpMessage,
 	},
 
@@ -653,7 +653,7 @@ var mcpTools = []mcpTool{
 		}),
 	},
 	{
-		name: "draft_send", title: "Send draft", desc: "Send a saved draft exactly as it is, then remove it from Drafts." + sendWarning, effect: effectSend,
+		name: "draft_send", title: "Send draft", desc: "Send a saved draft (from draft_create, reply_draft, forward_draft or Gmail itself) exactly as it is: body, signature, attachments and threading are not changed. Then the draft is removed from Drafts and Gmail files one copy in Sent. Returns the sent message's id, message_id and thread_id. If sending fails the draft is left untouched." + sendWarning, effect: effectSend,
 		cmd: []string{"draft", "send"}, fixed: []string{"--yes"}, required: []string{"id"},
 		params: []mcpParam{idParam},
 	},

@@ -311,6 +311,50 @@ func (c *Client) FindByMessageID(messageID string) (*model.MessageSummary, error
 	return nil, fmt.Errorf("message with Message-ID <%s>: %w", mid, ErrNotFound)
 }
 
+// Gmail files a copy of a message submitted over SMTP in Sent a moment after
+// accepting it; wait up to about ten seconds for it.
+const sentRetries = 20
+
+// FindSent finds the copy Gmail filed in Sent for a just-sent message, by
+// its RFC 5322 Message-ID, waiting for it to appear. A draft with the same
+// Message-ID is never returned: only the Sent mailbox is searched.
+func (c *Client) FindSent(messageID string) (*model.MessageSummary, error) {
+	mid := stripAngles(messageID)
+	if mid == "" {
+		return nil, fmt.Errorf("empty Message-ID")
+	}
+	mb, err := c.byRole(model.RoleSent)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.selectMailbox(mb, false); err != nil {
+		return nil, err
+	}
+	for attempt := 0; ; attempt++ {
+		uids, err := c.searchMessageID(mid)
+		if err != nil {
+			return nil, fmt.Errorf("find Message-ID <%s> in %q: %w", mid, mb.name, err)
+		}
+		if len(uids) > 0 {
+			msgs, err := c.fetchSummaries(mb, seqSetOf(uids), true, nil)
+			if err != nil {
+				return nil, err
+			}
+			if msgs = preferExactMessageID(msgs, mid); len(msgs) > 0 {
+				sortNewestFirst(msgs)
+				return &msgs[0].summary, nil
+			}
+		}
+		if attempt == sentRetries {
+			return nil, fmt.Errorf("message with Message-ID <%s> in %q: %w", mid, mb.name, ErrNotFound)
+		}
+		c.sleep(locateDelay)
+		if err := c.imap.Noop(); err != nil { // lets Gmail report the new message
+			return nil, err
+		}
+	}
+}
+
 // preferExactMessageID drops matches whose envelope Message-ID differs
 // (HEADER search is a substring match), unless that would drop them all.
 func preferExactMessageID(msgs []fetchedMessage, mid string) []fetchedMessage {

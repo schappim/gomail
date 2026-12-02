@@ -8,7 +8,6 @@ import (
 
 	"gomail/internal/compose"
 	"gomail/internal/model"
-	"gomail/internal/smtpsend"
 )
 
 func (a *app) draftCmd() *cobra.Command {
@@ -195,7 +194,7 @@ func (a *app) draftSendCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			raw, _, rcpts, err := compose.PrepareForSend(draft.Raw)
+			out, err := a.prepareDraft(draft.Raw)
 			if err != nil {
 				return err
 			}
@@ -204,34 +203,14 @@ func (a *app) draftSendCmd() *cobra.Command {
 				a.printHeaderBlockTo(draft)
 				return nil
 			}
-			if err := a.confirm(cf, fmt.Sprintf("Send draft to %s?", strings.Join(rcpts, ", ")), show); err != nil {
+			if err := a.confirm(cf, fmt.Sprintf("Send draft to %s?", strings.Join(out.Recipients, ", ")), show); err != nil {
 				return err
 			}
-			sc, err := a.smtpConfig()
+			res, err := a.sendDraft(&draft.MessageSummary, out)
 			if err != nil {
 				return err
 			}
-			p, _ := a.profile()
-			if err := smtpsend.Send(sc, p.Email, rcpts, raw); err != nil {
-				return err
-			}
-			c, err := a.imap()
-			if err != nil {
-				return err
-			}
-			delErr := c.DeleteDraft(draft.ID)
-			if a.jsonOut {
-				out := map[string]any{"sent": true, "draft_id": draft.ID, "message_id": draft.MessageID, "recipients": rcpts, "subject": draft.Subject}
-				if delErr != nil {
-					out["warning"] = "sent, but the draft could not be deleted: " + delErr.Error()
-				}
-				return a.printJSON(out)
-			}
-			a.printf("Sent draft %s to %s\n", draft.ID, strings.Join(rcpts, ", "))
-			if delErr != nil {
-				a.note("warning: sent, but the draft could not be deleted: %v", delErr)
-			}
-			return nil
+			return a.printSent(res)
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "send without asking for confirmation")

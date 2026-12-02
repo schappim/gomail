@@ -210,8 +210,35 @@ reply in the same Gmail conversation.
 
 `send`, `reply --send`, `forward --send` and `draft send` show the message and
 ask for confirmation. Without a terminal (scripts, agents) they refuse to send
-unless `--yes` is given. `preview` and `--dry-run` never send. Gmail files sent
-mail in Sent automatically.
+unless `--yes` is given. `preview` and `--dry-run` never send.
+
+Every send goes the same way: the message is a draft in Gmail (one you saved,
+or one `send`/`reply --send`/`forward --send` saves for you), that draft is
+submitted over SMTP without its `Bcc` header, Gmail files one copy in Sent,
+and then the draft is deleted. If sending fails, the draft is still in Drafts
+and the error says why. The draft is only deleted once its copy in Sent has
+been seen; if that can't be confirmed the result carries a `warning` and the
+draft is kept.
+
+The From address must be the profile's own address or one of its `aliases`;
+anything else is refused, because Gmail would rewrite it. With `--json` a
+send prints:
+
+```json
+{
+  "sent": true,
+  "id": "1a23509015a8337f",
+  "message_id": "tr6z7xl3bx44n6bv@example.com",
+  "thread_id": "1a23508a64bd580f",
+  "profile": "personal",
+  "from": "you@gmail.com",
+  "recipients": { "to": ["jane@example.com"], "cc": [], "bcc": [] },
+  "subject": "Quote",
+  "draft_id": "1a23508a64bd580f"
+}
+```
+
+`id` and `thread_id` are those of the copy in Sent.
 
 ### JSON output
 
@@ -254,7 +281,9 @@ The server has a tool for every CLI command, and each tool takes an optional
 | Accounts | `profiles`, `profile_test`, `profile_add`, `profile_remove`, `profile_default`, `config_path`, `config_init` |
 
 The sending tools (`send`, `draft_send`, `reply_send`, `forward_send`) send
-at once, like the CLI with `--yes`. Every tool is annotated with MCP's
+at once, like the CLI with `--yes`. `send` composes and sends in one
+call; `draft_send` sends a draft made by `draft_create`, `reply_draft` or
+`forward_draft` exactly as it was saved. Every tool is annotated with MCP's
 `readOnlyHint`, `destructiveHint` and `openWorldHint`, so the client can let
 reads through and ask you before anything is sent or deleted. Keep "always
 allow" off for the sending tools if you want to approve each email.

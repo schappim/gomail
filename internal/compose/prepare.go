@@ -4,47 +4,64 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"net/mail"
 	"strings"
+	"time"
 
 	"github.com/emersion/go-message/textproto"
 
 	"gomail/internal/model"
 )
 
+// Outgoing is a saved message made ready for SMTP submission.
+type Outgoing struct {
+	Raw        []byte          // the message to submit, without a Bcc header
+	From       model.Address   // first From address
+	To, Cc     []model.Address // as written in the header
+	Bcc        []model.Address // from the stripped Bcc header
+	Recipients []string        // envelope recipients: To, Cc and Bcc, deduplicated
+	MessageID  string          // without <>; generated when the draft had none
+}
+
 // PrepareForSend readies an existing raw message (e.g. a saved draft) for
 // SMTP submission: it collects envelope recipients from To/Cc/Bcc, strips the
-// Bcc header, refreshes Date and adds a Message-ID if there isn't one. Only
-// the header is rewritten; the body bytes are passed through untouched.
-func PrepareForSend(raw []byte) (out []byte, from string, rcpts []string, err error) {
+// Bcc header, gives it a new Date (never the draft's own) and adds a Message-ID if there isn't one. Only
+// the header is rewritten; the body bytes are passed through untouched, and
+// every other header (In-Reply-To and References included) is kept.
+func PrepareForSend(raw []byte) (*Outgoing, error) {
 	r := bytes.NewReader(raw)
 	br := bufio.NewReader(r)
 	h, err := textproto.ReadHeader(br)
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("compose: reading message header: %w", err)
+		return nil, fmt.Errorf("compose: reading message header: %w", err)
 	}
 	body := raw[len(raw)-r.Len()-br.Buffered():]
 
 	fromList, err := headerAddresses(h, "From")
 	if err != nil {
-		return nil, "", nil, err
+		return nil, err
 	}
 	if len(fromList) == 0 {
-		return nil, "", nil, fmt.Errorf("compose: the message has no From address")
+		return nil, fmt.Errorf("compose: the message has no From address")
 	}
-	from = fromList[0].Email
+	out := &Outgoing{From: fromList[0]}
 
-	for _, k := range []string{"To", "Cc", "Bcc"} {
-		list, err := headerAddresses(h, k)
+	for _, l := range []struct {
+		key string
+		dst *[]model.Address
+	}{{"To", &out.To}, {"Cc", &out.Cc}, {"Bcc", &out.Bcc}} {
+		list, err := headerAddresses(h, l.key)
 		if err != nil {
-			return nil, "", nil, err
+			return nil, err
 		}
+		*l.dst = list
 		for _, a := range list {
-			rcpts = append(rcpts, a.Email)
+			out.Recipients = append(out.Recipients, a.Email)
 		}
 	}
-	rcpts = dedupeFold(rcpts)
-	if len(rcpts) == 0 {
-		return nil, "", nil, fmt.Errorf("compose: the message has no recipients (To, Cc or Bcc)")
+	out.Recipients = dedupeFold(out.Recipients)
+	if len(out.Recipients) == 0 {
+		return nil, fmt.Errorf("compose: the message has no recipients (To, Cc or Bcc)")
 	}
 
 	// Keep the message's own line endings (the header parser hands back
@@ -57,42 +74,51 @@ func PrepareForSend(raw []byte) (out []byte, from string, rcpts []string, err er
 		return bytes.ReplaceAll(b, []byte("\r\n"), nl)
 	}
 
-	msgID := ""
 	for fs := h.FieldsByKey("Message-Id"); fs.Next(); {
 		if id := cleanMsgID(fs.Value()); id != "" {
-			msgID = id
+			out.MessageID = id
 			break
 		}
+	}
+	hadID := out.MessageID != ""
+
+	// Gmail silently drops a submitted message that has the same Message-ID
+	// and Date as one already in the mailbox (the draft it was made from):
+	// nothing is filed in Sent. A draft saved and sent within the same second
+	// would hit that, so the new Date is always made to differ.
+	date := now()
+	if old, err := mail.ParseDate(h.Get("Date")); err == nil && old.Unix() == date.Unix() {
+		date = date.Add(time.Second)
 	}
 
 	var buf bytes.Buffer
 	buf.Grow(len(raw) + 128)
-	buf.Write(line(foldField("Date", now().Format(dateLayout))))
-	if msgID == "" {
-		id, err := generateMessageID(from)
-		if err != nil {
-			return nil, "", nil, err
+	buf.Write(line(foldField("Date", date.Format(dateLayout))))
+	if !hadID {
+		if out.MessageID, err = generateMessageID(out.From.Email); err != nil {
+			return nil, err
 		}
-		buf.Write(line(foldField("Message-ID", "<"+id+">")))
+		buf.Write(line(foldField("Message-ID", "<"+out.MessageID+">")))
 	}
 	for fs := h.Fields(); fs.Next(); {
 		switch strings.ToLower(fs.Key()) {
 		case "bcc", "date":
 			continue
 		case "message-id":
-			if msgID == "" {
+			if !hadID {
 				continue // empty or malformed; replaced above
 			}
 		}
 		rawField, err := fs.Raw()
 		if err != nil {
-			return nil, "", nil, fmt.Errorf("compose: header %s: %w", fs.Key(), err)
+			return nil, fmt.Errorf("compose: header %s: %w", fs.Key(), err)
 		}
 		buf.Write(line(rawField))
 	}
 	buf.Write(nl)
 	buf.Write(body)
-	return buf.Bytes(), from, rcpts, nil
+	out.Raw = buf.Bytes()
+	return out, nil
 }
 
 // headerAddresses parses every occurrence of an address header, decoding

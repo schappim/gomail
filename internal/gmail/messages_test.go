@@ -346,3 +346,29 @@ func TestFindByMessageIDFallsBackToHeaderAndDrafts(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// The Sent copy of a just-sent message turns up a moment after SMTP accepts
+// it; FindSent waits for it and looks only in Sent, so a draft with the same
+// Message-ID can't be mistaken for it.
+func TestFindSentWaitsForTheSentCopy(t *testing.T) {
+	c, _ := newGmail(t,
+		listStep(gmailList),
+		selectStep("EXAMINE", `"[Gmail]/Sent Mail"`, 7),
+		searchStep(`UID SEARCH X-GM-RAW "rfc822msgid:out@example.com"`),
+		searchStep(`UID SEARCH HEADER Message-ID "out@example.com"`),
+		step{cmd: "NOOP", resp: []string{"* 8 EXISTS", "OK Success"}},
+		searchStep(`UID SEARCH X-GM-RAW "rfc822msgid:out@example.com"`, 21),
+		step{
+			cmd: "UID FETCH 21 " + fetchSummaryItems,
+			resp: []string{fetchLine(8, 21, 99, 98, `\Sent`, `\Seen`,
+				envelope("Fri, 02 Oct 2026 10:00:00 +0000", "plan", "out@example.com"), bsPlain, "")},
+		},
+	)
+	s, err := c.FindSent("<out@example.com>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.UID != 21 || s.ID != "63" || s.ThreadID != "62" || !reflect.DeepEqual(s.Labels, []string{"SENT"}) {
+		t.Errorf("summary = %+v", s)
+	}
+}
